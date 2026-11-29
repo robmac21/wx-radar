@@ -8,7 +8,7 @@
     "summary": "Animated weather radar around you, plus a 3-day forecast",
     "description": "Shows the last 1-2 hours of rain and snow radar as a loop over a dark map, centred on where you are, and a 3-day forecast on Tab. Finds you with a GPS receiver (USB or serial NMEA, or gpsd) or a city, ZIP code or lat,lon you type. Up and Down zoom from continent to local; Left and Right step through the frames. No accounts or API keys: radar from RainViewer, map © OpenStreetMap contributors, forecast from Open-Meteo. Settings live in ~/.local/share/wx-radar/radar.conf.",
     "categories": [
-      "Utilities"
+      "Lifestyle"
     ],
     "screenshots": [
       "screenshots/radar.png",
@@ -30,6 +30,16 @@
       "additional_hardware": true,
       "background_service": false,
       "external_display": false
+    },
+    "locales": {
+      "zh-CN": {
+        "title": "WX Radar",
+        "summary": "您所在位置的动态天气雷达，以及三天天气预报"
+      },
+      "ja": {
+        "title": "WX Radar",
+        "summary": "現在地周辺の動く気象レーダーと3日間の天気予報"
+      }
     }
   }
 }
