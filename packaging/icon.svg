@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16263a"/>
+      <stop offset="1" stop-color="#0a121d"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3ddc97" stop-opacity="0"/>
+      <stop offset="1" stop-color="#3ddc97" stop-opacity="0.55"/>
+    </linearGradient>
+    <clipPath id="disc"><circle cx="128" cy="128" r="92"/></clipPath>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="92" fill="#0f1c2b"/>
+  <g clip-path="url(#disc)">
+    <!-- rain cells -->
+    <ellipse cx="150" cy="104" rx="46" ry="30" fill="#2f7de1" transform="rotate(-20 150 104)"/>
+    <ellipse cx="160" cy="100" rx="26" ry="16" fill="#3bb4f2" transform="rotate(-20 160 100)"/>
+    <ellipse cx="166" cy="98" rx="11" ry="7" fill="#ffd166" transform="rotate(-20 166 98)"/>
+    <ellipse cx="90" cy="168" rx="28" ry="16" fill="#2f7de1" transform="rotate(15 90 168)"/>
+    <!-- sweep -->
+    <path d="M128 128 L220 128 A92 92 0 0 0 193 63 Z" fill="url(#sweep)"/>
+  </g>
+  <g fill="none" stroke="#3ddc97" stroke-opacity="0.45" stroke-width="3">
+    <circle cx="128" cy="128" r="92"/>
+    <circle cx="128" cy="128" r="61"/>
+    <circle cx="128" cy="128" r="30"/>
+  </g>
+  <line x1="128" y1="128" x2="193" y2="63" stroke="#3ddc97" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="128" cy="128" r="9" fill="#ffffff"/>
+  <circle cx="128" cy="128" r="5" fill="#3ddc97"/>
+</svg>

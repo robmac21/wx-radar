@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=WX Radar
+Comment=Weather radar loop and 3-day forecast
+Exec=/usr/bin/wx-radar
+Icon=/usr/share/APPLaunch/share/images/wx-radar.png

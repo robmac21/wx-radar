@@ -1,0 +1,35 @@
+{
+  "package_name": "wx-radar",
+  "version": "0.1.0",
+  "app_name": "WX Radar",
+  "bin_name": "wx-radar",
+  "description": "Weather radar loop and 3-day forecast on the CardputerZero",
+  "store": {
+    "summary": "Animated weather radar around you, plus a 3-day forecast",
+    "description": "Shows the last 1-2 hours of rain and snow radar as a loop over a dark map, centred on where you are, and a 3-day forecast on Tab. Finds you with a GPS receiver (USB or serial NMEA, or gpsd) or a city, ZIP code or lat,lon you type. Up and Down zoom from continent to local; Left and Right step through the frames. No accounts or API keys: radar from RainViewer, map © OpenStreetMap contributors, forecast from Open-Meteo. Settings live in ~/.local/share/wx-radar/radar.conf.",
+    "categories": [
+      "Utilities"
+    ],
+    "screenshots": [
+      "screenshots/radar.png",
+      "screenshots/forecast.png"
+    ],
+    "icon": "packaging/icon.png",
+    "license": "MIT",
+    "source_repo": "https://github.com/robmac21/wx-radar",
+    "author": {
+      "github": "robmac21",
+      "display_name": "robmac21"
+    },
+    "share_code": "WXRD",
+    "permissions": {
+      "camera": false,
+      "microphone": false,
+      "imu": false,
+      "network": true,
+      "additional_hardware": true,
+      "background_service": false,
+      "external_display": false
+    }
+  }
+}
