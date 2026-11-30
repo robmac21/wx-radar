@@ -637,55 +637,116 @@ pub fn parse_coords(q: &str) -> Option<(f64, f64)> {
     (lat.abs() <= 90.0 && lon.abs() <= 180.0).then_some((lat, lon))
 }
 
-/// --geocode "Boston, MA" | 19103 | "40.7,-74.0"
+/// --geocode "Boston, MA" | "Orlando FL" | 19103 | "40.7,-74.0" | an address
 fn geocode(q: &str) -> Result<(), String> {
     let q = q.trim();
     if q.is_empty() {
         return Err("Type a city, a ZIP code or lat,lon".into());
     }
+    say(&["status", "Looking up the place"]);
     if let Some((lat, lon)) = parse_coords(q) {
-        say(&["status", "Looking up the place"]);
         let name = place_name(lat, lon).unwrap_or_else(|| format!("{lat:.3}, {lon:.3}"));
         say(&["loc", &format!("{lat:.4}"), &format!("{lon:.4}"), &name]);
         return Ok(());
     }
-    // "Springfield, IL" or "Paris, France": search the name, then prefer a
-    // result whose state, region or country matches the rest.
-    let (name, hint) = match q.split_once(',') {
-        Some((a, b)) => (a.trim(), b.trim().to_string()),
-        None => (q, String::new()),
+    // A US ZIP code goes to a ZIP directory first: Open-Meteo lists few.
+    // Open-Meteo knows place names; OpenStreetMap's Nominatim also knows
+    // addresses, landmarks and postcodes, so it catches the rest.
+    let found = match us_zip(q) {
+        Some(zip) => zip_place(&zip)
+            .or_else(|| nominatim_place(&format!("{zip}, United States")))
+            .or_else(|| open_meteo_place(&zip).ok().flatten()),
+        None => match open_meteo_place(q) {
+            Ok(Some(hit)) => Some(hit),
+            _ => nominatim_place(q),
+        },
     };
-    let hint = STATES
-        .iter()
-        .find(|(ab, _)| ab.eq_ignore_ascii_case(&hint))
-        .map(|(_, full)| full.to_string())
-        .unwrap_or(hint);
+    let Some((lat, lon, label)) = found else {
+        return Err(format!("Couldn't find \"{q}\". Try a city and state, like Orlando, FL"));
+    };
+    say(&["loc", &format!("{lat:.4}"), &format!("{lon:.4}"), &label]);
+    Ok(())
+}
+
+/// "33014" or "33014-1234" as its five-digit ZIP code.
+pub fn us_zip(q: &str) -> Option<String> {
+    let five = q.get(..5)?;
+    let rest = &q[5..];
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(five) && (rest.is_empty() || (rest.len() == 5 && rest.starts_with('-') && digits(&rest[1..]))))
+        .then(|| five.to_string())
+}
+
+/// A US ZIP code's town and centre, from Zippopotam.us (free, no key).
+fn zip_place(zip: &str) -> Option<(f64, f64, String)> {
+    let v = fetch_json(&format!("https://api.zippopotam.us/us/{zip}")).ok()?;
+    let p = v["places"].as_array()?.first()?.clone();
+    let lat: f64 = p["latitude"].as_str()?.parse().ok()?;
+    let lon: f64 = p["longitude"].as_str()?.parse().ok()?;
+    let town = p["place name"].as_str().unwrap_or(zip);
+    let label = match p["state"].as_str() {
+        Some(s) => format!("{town}, {s}"),
+        None => town.to_string(),
+    };
+    Some((lat, lon, label))
+}
+
+/// Splits "Springfield, IL", "Orlando FL" or "Albany New York" into the
+/// place and the state, region or country after it (a US state written as
+/// its two letters becomes its full name).
+pub fn split_place(q: &str) -> (String, String) {
+    let full = |s: &str| {
+        STATES
+            .iter()
+            .find(|(ab, name)| ab.eq_ignore_ascii_case(s) || name.eq_ignore_ascii_case(s))
+            .map(|(_, name)| name.to_string())
+    };
+    if let Some((a, b)) = q.split_once(',') {
+        let b = b.trim();
+        return (a.trim().to_string(), full(b).unwrap_or_else(|| b.to_string()));
+    }
+    // No comma: a state at the end, in one or two words.
+    let words: Vec<&str> = q.split_whitespace().collect();
+    for n in [2, 1] {
+        if words.len() > n {
+            let tail = words[words.len() - n..].join(" ");
+            if let Some(state) = full(&tail) {
+                return (words[..words.len() - n].join(" "), state);
+            }
+        }
+    }
+    (q.to_string(), String::new())
+}
+
+/// Open-Meteo's place search: a name, or a US ZIP code.
+fn open_meteo_place(q: &str) -> Result<Option<(f64, f64, String)>, String> {
+    let (name, hint) = split_place(q);
     let zip = name.len() == 5 && name.bytes().all(|b| b.is_ascii_digit());
     let mut url = format!(
         "https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language=en&format=json",
-        enc(name)
+        enc(&name)
     );
     if zip {
         url.push_str("&countryCode=US");
     }
-    say(&["status", "Looking up the place"]);
     let v = fetch_json(&url)?;
     let results = v["results"].as_array().cloned().unwrap_or_default();
     let low = hint.to_lowercase();
-    let pick = results
-        .iter()
-        .find(|r| {
-            !low.is_empty()
-                && ["admin1", "admin2", "country", "country_code"]
-                    .iter()
-                    .any(|k| r[*k].as_str().map(|s| s.to_lowercase() == low).unwrap_or(false))
+    let pick = if low.is_empty() {
+        results.first()
+    } else {
+        // A state or country was given: only a result there will do.
+        results.iter().find(|r| {
+            ["admin1", "admin2", "country", "country_code"]
+                .iter()
+                .any(|k| r[*k].as_str().map(|s| s.to_lowercase() == low).unwrap_or(false))
         })
-        .or_else(|| results.first())
-        .ok_or_else(|| format!("Couldn't find \"{q}\""))?;
-    let (Some(lat), Some(lon)) = (pick["latitude"].as_f64(), pick["longitude"].as_f64()) else {
-        return Err(format!("Couldn't find \"{q}\""));
     };
-    let place = pick["name"].as_str().unwrap_or(name);
+    let Some(pick) = pick else { return Ok(None) };
+    let (Some(lat), Some(lon)) = (pick["latitude"].as_f64(), pick["longitude"].as_f64()) else {
+        return Ok(None);
+    };
+    let place = pick["name"].as_str().unwrap_or(&name);
     let area = if pick["country_code"].as_str() == Some("US") {
         pick["admin1"].as_str()
     } else {
@@ -695,8 +756,35 @@ fn geocode(q: &str) -> Result<(), String> {
         Some(a) if !a.is_empty() && a != place => format!("{place}, {a}"),
         _ => place.to_string(),
     };
-    say(&["loc", &format!("{lat:.4}"), &format!("{lon:.4}"), &label]);
-    Ok(())
+    Ok(Some((lat, lon, label)))
+}
+
+/// OpenStreetMap's Nominatim search, one request: addresses, landmarks,
+/// postcodes, and places Open-Meteo doesn't list.
+fn nominatim_place(q: &str) -> Option<(f64, f64, String)> {
+    let url = format!(
+        "https://nominatim.openstreetmap.org/search?q={}&format=jsonv2&limit=1&addressdetails=1&accept-language=en",
+        enc(q)
+    );
+    let v = fetch_json(&url).ok()?;
+    let hit = v.as_array()?.first()?.clone();
+    let lat: f64 = hit["lat"].as_str()?.parse().ok()?;
+    let lon: f64 = hit["lon"].as_str()?.parse().ok()?;
+    let a = &hit["address"];
+    let town = ["city", "town", "village", "hamlet", "suburb", "municipality", "county"]
+        .iter()
+        .find_map(|k| a[*k].as_str());
+    let area = if a["country_code"].as_str() == Some("us") {
+        a["state"].as_str()
+    } else {
+        a["country"].as_str()
+    };
+    let label = match (town, area) {
+        (Some(t), Some(s)) => format!("{t}, {s}"),
+        (Some(t), None) => t.to_string(),
+        _ => hit["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(q).to_string(),
+    };
+    Some((lat, lon, label))
 }
 
 /// The town at a point, from OpenStreetMap's Nominatim (one request, as its
@@ -1029,5 +1117,16 @@ mod tests {
         assert_eq!(hm12(15, 40), "3:40 PM");
         assert_eq!(layout(3, 2), "0_0|256_0|512_0|0_256|256_256|512_256");
         assert_eq!(enc("St. Louis, MO"), "St.%20Louis%2C%20MO");
+        let s = |q: &str| split_place(q);
+        assert_eq!(s("Orlando FL"), ("Orlando".into(), "Florida".into()));
+        assert_eq!(s("Springfield, IL"), ("Springfield".into(), "Illinois".into()));
+        assert_eq!(s("Albany New York"), ("Albany".into(), "New York".into()));
+        assert_eq!(s("Paris, France"), ("Paris".into(), "France".into()));
+        assert_eq!(s("Miami Lakes"), ("Miami Lakes".into(), String::new()));
+        assert_eq!(s("33014"), ("33014".into(), String::new()));
+        assert_eq!(us_zip("33014"), Some("33014".into()));
+        assert_eq!(us_zip("33014-1234"), Some("33014".into()));
+        assert_eq!(us_zip("3301"), None);
+        assert_eq!(us_zip("Miami"), None);
     }
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2 (2026-11-30)
+
+- **Typed locations are found far more often.** US ZIP codes (including
+  ZIP+4) are looked up in Zippopotam.us first; Open-Meteo lists few.
+- A state without a comma works: "Orlando FL", "Albany New York".
+- When Open-Meteo has no match, OpenStreetMap's Nominatim search is tried,
+  which also knows street addresses, landmarks and postcodes.
+- A state or country after the name must match: "Springfield, OH" no longer
+  lands in another state's Springfield.
+
 ## 0.1.1 (2026-11-30)
 
 - **M5Stack Cap LoRa868 / Cap LoRa-1262 GPS support.** WX Radar now finds
