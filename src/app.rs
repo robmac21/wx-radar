@@ -327,6 +327,8 @@ impl App {
         let foot = a.y + a.h - t.m.hint_h - 4;
         let note = if let Some(s) = &self.radar_status {
             format!("{s}…")
+        } else if let (Some(s), Finding::Gps) = (&self.loc_status, self.finding) {
+            format!("GPS: {s}…")
         } else if let Some(e) = &self.radar_err {
             e.clone()
         } else if !self.playing {
@@ -674,6 +676,8 @@ impl Page for App {
                         Some((lat, lon, name)) => {
                             if self.finding == Finding::Place {
                                 cx.toast_tone(Tone::Ok, &name);
+                            } else {
+                                cx.toast_tone(Tone::Ok, &format!("GPS fix: {name}"));
                             }
                             self.located(lat, lon, name, cx);
                         }

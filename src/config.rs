@@ -12,8 +12,9 @@
 //!   map=osm             osm: OpenStreetMap, darkened (no key needed)
 //!                       carto: CARTO Dark Matter, needs carto_key
 //!   carto_key=          a free key from carto.com/basemaps/apikey
-//!   gps_device=         empty: try gpsd, then /dev/ttyACM0, ttyUSB0, serial0
-//!   gps_baud=9600       serial speed of a GPS receiver that speaks NMEA
+//!   gps_device=         empty: try gpsd, USB (ttyACM0, ttyUSB0), then the
+//!                       Cap header (ttyS0, its 5 V turned on as needed)
+//!   gps_baud=0          serial speed; 0 tries 115200 (M5Stack Caps) and 9600
 
 use std::path::{Path, PathBuf};
 
@@ -57,7 +58,7 @@ impl Default for Config {
             map: "osm".to_string(),
             carto_key: String::new(),
             gps_device: String::new(),
-            gps_baud: 9600,
+            gps_baud: 0,
         }
     }
 }
@@ -87,7 +88,7 @@ impl Config {
                 "map" => c.map = if v == "carto" { "carto".into() } else { "osm".into() },
                 "carto_key" => c.carto_key = v.to_string(),
                 "gps_device" => c.gps_device = v.to_string(),
-                "gps_baud" => c.gps_baud = v.parse().unwrap_or(9600),
+                "gps_baud" => c.gps_baud = v.parse().unwrap_or(0),
                 _ => {}
             }
         }

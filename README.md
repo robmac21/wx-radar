@@ -23,7 +23,7 @@ sh build-deb.sh            # -> dist/wx-radar_<version>_arm64.deb
 Copy that file to any CardputerZero and install it there:
 
 ```sh
-sudo apt-get install ./wx-radar_0.1.0_arm64.deb
+sudo apt-get install ./wx-radar_0.1.1_arm64.deb
 ```
 
 **Or build and install in one step** over SSH (turn on **Settings > SSH** on
@@ -60,11 +60,20 @@ On first launch WX Radar looks for a GPS. With none, press **L** and type
 where you are: `Boston, MA`, `19103`, `Paris, France`, or `40.71,-74.01`.
 Picking a place stops the GPS search; **G** turns it back on.
 
-**GPS receivers that work:** anything that shows up as a serial port speaking
-NMEA (most USB GPS dongles, e.g. u-blox 7/8 sticks, appear as `/dev/ttyACM0`
-or `/dev/ttyUSB0`), or any receiver `gpsd` already runs. If the app says it
-has no permission to read the port: `sudo usermod -aG dialout $USER`, then
-reboot. A GPS needs sky: by a window or outside.
+**GPS receivers that work:**
+
+- **M5Stack Cap LoRa868 / Cap LoRa-1262** on the top header. The app turns
+  on the header's 5 V while it looks for a fix and reads the GPS on
+  `/dev/ttyS0` (GPIO14/15) at 115200. Power the Cardputer off before fitting or
+  removing a Cap. Its first fix after power-up is a cold start: 30 s or
+  more, longer indoors.
+- Anything that shows up as a serial port speaking NMEA: most USB GPS
+  dongles (u-blox 7/8 sticks) appear as `/dev/ttyACM0` or `/dev/ttyUSB0`.
+- Any receiver `gpsd` already runs.
+
+If the app says it has no permission to read the port:
+`sudo usermod -aG dialout $USER`, then reboot. A GPS needs sky: by a window
+or outside.
 
 ## Settings
 
@@ -78,8 +87,8 @@ speed_ms=500        # time per frame
 celsius=0           # 1 = °C and km/h
 map=osm             # osm (no key) | carto (needs carto_key)
 carto_key=          # free key from carto.com/basemaps/apikey
-gps_device=         # empty = try gpsd, ttyACM0/1, ttyUSB0/1, serial0
-gps_baud=9600       # for serial receivers that aren't USB
+gps_device=         # empty = try gpsd, USB, then the Cap (ttyS0)
+gps_baud=0          # 0 = try 115200 (Caps) and 9600
 ```
 
 ## How it works
