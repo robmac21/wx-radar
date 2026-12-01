@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.3 (2026-12-01)
+
+- **The forecast keeps working when Open-Meteo is down.** Failed downloads
+  are retried a few times; for US locations the National Weather Service
+  forecast is used as a backup.
+- If both are down, the last forecast that came through (up to a day old)
+  is shown, with an "OLD" tag in the top bar and a note saying when it is
+  from.
+- Server errors read as "The weather service is down for the moment; try
+  again in a few minutes" instead of curl's raw message.
+
 ## 0.1.2 (2026-11-30)
 
 - **Typed locations are found far more often.** US ZIP codes (including

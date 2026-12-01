@@ -68,6 +68,8 @@ struct Forecast {
     now: Option<Now>,
     days: Vec<Day>,
     celsius: bool,
+    /// When the services were down: the time of the saved copy shown.
+    stale: Option<String>,
 }
 
 pub struct App {
@@ -202,7 +204,15 @@ impl App {
             ..Forecast::default()
         };
         self.fc_err = None;
-        self.fc_job = Some(cx.spawn(&[exe.as_str(), "--forecast", lat.as_str(), lon.as_str(), unit]));
+        let cache = self.cache();
+        self.fc_job = Some(cx.spawn(&[
+            exe.as_str(),
+            "--forecast",
+            lat.as_str(),
+            lon.as_str(),
+            unit,
+            cache.as_str(),
+        ]));
     }
 
     /// The loop's timer runs only while it shows something moving.
@@ -476,7 +486,9 @@ impl Page for App {
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
-        if self.loc_job.is_some() && self.finding == Finding::Gps {
+        if self.view == View::Forecast && self.fc.as_ref().map(|f| f.stale.is_some()).unwrap_or(false) {
+            Some(("OLD", Tone::Warning))
+        } else if self.loc_job.is_some() && self.finding == Finding::Gps {
             Some(("GPS…", Tone::Info))
         } else if self.cfg.source == Source::Gps && self.cfg.location().is_some() {
             Some(("GPS", Tone::Ok))
@@ -756,6 +768,7 @@ impl Page for App {
                             lo: lo.to_string(),
                             pop: pop.to_string(),
                         }),
+                        ["stale", when, ..] => self.fc_new.stale = Some(when.to_string()),
                         ["err", e, ..] => self.fc_err = Some(e.to_string()),
                         _ => {}
                     }
@@ -763,6 +776,12 @@ impl Page for App {
                 JobEvent::Done(_) => {
                     self.fc_job = None;
                     if !self.fc_new.days.is_empty() {
+                        if let Some(when) = &self.fc_new.stale {
+                            cx.toast_tone(
+                                Tone::Warning,
+                                &format!("Forecast services are down; showing the {when} forecast"),
+                            );
+                        }
                         self.fc = Some(std::mem::take(&mut self.fc_new));
                     } else if self.fc_err.is_none() {
                         self.fc_err = Some("No forecast came back".into());

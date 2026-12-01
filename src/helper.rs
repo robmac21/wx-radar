@@ -31,7 +31,7 @@ pub fn main(args: &[String]) -> i32 {
     let a = |i: usize| args.get(i).map(|s| s.as_str()).unwrap_or("");
     let result = match a(0) {
         "--radar" => radar(a(1), a(2), a(3), a(4), a(5), a(6), a(7)),
-        "--forecast" => forecast(a(1), a(2), a(3) == "c"),
+        "--forecast" => forecast(a(1), a(2), a(3) == "c", a(4)),
         "--geocode" => geocode(&args[1..].join(" ")),
         "--locate" => locate(a(1), a(2)),
         other => Err(format!("unknown option {other}")),
@@ -68,7 +68,9 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
             "--max-time",
             "20",
             "--retry",
-            "1",
+            "3",
+            "--retry-delay",
+            "2",
             "-A",
             UA,
             url,
@@ -85,6 +87,9 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
         Some(6) | Some(7) => "No internet connection".to_string(),
         Some(28) => "The weather service timed out".to_string(),
         _ if err.contains("429") => "The weather service is busy (too many requests); try again soon".to_string(),
+        _ if [" 500", " 502", " 503", " 504"].iter().any(|c| err.contains(c)) => {
+            "The weather service is down for the moment; try again in a few minutes".to_string()
+        }
         _ if err.is_empty() => "Download failed".to_string(),
         _ => format!("Download failed: {err}"),
     })
@@ -535,9 +540,99 @@ fn prune(cache: &Path) {
 
 // ---------------------------------------------------------------- forecast
 
-/// --forecast LAT LON f|c   (Open-Meteo, no key)
-fn forecast(lat: &str, lon: &str, celsius: bool) -> Result<(), String> {
+type Lines = Vec<Vec<String>>;
+
+/// --forecast LAT LON f|c [CACHE_DIR]: Open-Meteo first; for a US place the
+/// National Weather Service if Open-Meteo is down; else the last forecast
+/// that came through (up to a day old), marked as such.
+fn forecast(lat: &str, lon: &str, celsius: bool, cache: &str) -> Result<(), String> {
     let (lat, lon) = (num(lat, "latitude")?, num(lon, "longitude")?);
+    let key = format!("{lat:.2},{lon:.2},{}", if celsius { "c" } else { "f" });
+    let file = (!cache.is_empty()).then(|| PathBuf::from(cache).join("forecast.txt"));
+    let first = open_meteo_forecast(lat, lon, celsius);
+    let got = match first {
+        Ok(lines) => Ok(lines),
+        Err(e) => nws_forecast(lat, lon, celsius).map_err(|_| e),
+    };
+    match got {
+        Ok(lines) => {
+            if let Some(f) = &file {
+                save_forecast(f, &key, &lines);
+            }
+            print_lines(&lines);
+            Ok(())
+        }
+        Err(e) => match file.as_deref().and_then(|f| load_forecast(f, &key)) {
+            Some((when, lines)) => {
+                print_lines(&lines);
+                say(&["stale", &clock(when)]);
+                Ok(())
+            }
+            None => Err(e),
+        },
+    }
+}
+
+fn print_lines(lines: &Lines) {
+    for l in lines {
+        let refs: Vec<&str> = l.iter().map(|s| s.as_str()).collect();
+        say(&refs);
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn save_forecast(file: &Path, key: &str, lines: &Lines) {
+    let mut text = format!("{key}\t{}\n", unix_now());
+    for l in lines {
+        text.push_str(&l.join("\t"));
+        text.push('\n');
+    }
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(file, text);
+}
+
+/// The saved forecast for this place and unit, if under a day old.
+fn load_forecast(file: &Path, key: &str) -> Option<(u64, Lines)> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let mut it = text.lines();
+    let (k, when) = it.next()?.split_once('\t')?;
+    let when: u64 = when.parse().ok()?;
+    if k != key || unix_now().saturating_sub(when) > 24 * 3600 {
+        return None;
+    }
+    let lines: Lines = it
+        .filter(|l| !l.is_empty())
+        .map(|l| l.split('\t').map(String::from).collect())
+        .collect();
+    lines
+        .iter()
+        .any(|l| l.first().map(|s| s == "day").unwrap_or(false))
+        .then_some((when, lines))
+}
+
+fn day_label(i: usize, date: &str) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    if i == 0 {
+        "Today".to_string()
+    } else {
+        weekday(date).map(|w| DAYS[w].to_string()).unwrap_or_else(|| "?".into())
+    }
+}
+
+fn round(x: Option<f64>) -> String {
+    x.map(|n| format!("{}", n.round() as i64)).unwrap_or_else(|| "-".into())
+}
+
+/// Open-Meteo (no key): now and three days.
+fn open_meteo_forecast(lat: f64, lon: f64, celsius: bool) -> Result<Lines, String> {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}\
          &current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day\
@@ -550,28 +645,19 @@ fn forecast(lat: &str, lon: &str, celsius: bool) -> Result<(), String> {
     if let Some(reason) = v["reason"].as_str() {
         return Err(format!("Open-Meteo: {reason}"));
     }
-    let f = |x: &Value| {
-        x.as_f64()
-            .map(|n| format!("{}", n.round() as i64))
-            .unwrap_or_else(|| "-".into())
-    };
+    let f = |x: &Value| round(x.as_f64());
+    let mut out: Lines = Vec::new();
     let c = &v["current"];
     if !c.is_null() {
-        say(&[
-            "now",
-            &f(&c["temperature_2m"]),
-            &f(&c["apparent_temperature"]),
-            &f(&c["weather_code"]),
-            &f(&c["wind_speed_10m"]),
-            &f(&c["relative_humidity_2m"]),
-            &f(&c["is_day"]),
+        out.push(vec![
+            "now".into(),
+            f(&c["temperature_2m"]),
+            f(&c["apparent_temperature"]),
+            f(&c["weather_code"]),
+            f(&c["wind_speed_10m"]),
+            f(&c["relative_humidity_2m"]),
+            f(&c["is_day"]),
         ]);
-        // "2026-11-29T11:45", the location's own time.
-        if let Some(t) = c["time"].as_str().and_then(|s| s.split('T').nth(1)) {
-            let mut hm = t.split(':').map(|p| p.parse::<u32>().unwrap_or(0));
-            let (h, m) = (hm.next().unwrap_or(0), hm.next().unwrap_or(0));
-            say(&["asof", &hm12(h, m)]);
-        }
     }
     let d = &v["daily"];
     let col = |k: &str| d[k].as_array().cloned().unwrap_or_default();
@@ -583,31 +669,157 @@ fn forecast(lat: &str, lon: &str, celsius: bool) -> Result<(), String> {
         col("precipitation_probability_max"),
         col("wind_speed_10m_max"),
     );
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     for (i, date) in dates.iter().enumerate() {
-        let label = if i == 0 {
-            "Today".to_string()
-        } else {
-            date.as_str()
-                .and_then(weekday)
-                .map(|w| DAYS[w].to_string())
-                .unwrap_or_else(|| "?".into())
-        };
         let get = |a: &Vec<Value>| a.get(i).map(f).unwrap_or_else(|| "-".into());
-        say(&[
-            "day",
-            &label,
-            &get(&codes),
-            &get(&hi),
-            &get(&lo),
-            &get(&pop),
-            &get(&wind),
+        out.push(vec![
+            "day".into(),
+            day_label(i, date.as_str().unwrap_or("")),
+            get(&codes),
+            get(&hi),
+            get(&lo),
+            get(&pop),
+            get(&wind),
         ]);
     }
     if dates.is_empty() {
         return Err("Open-Meteo sent no forecast".into());
     }
-    Ok(())
+    Ok(out)
+}
+
+/// A weather code (WMO, as Open-Meteo uses) for the NWS's words.
+pub fn nws_code(words: &str) -> u32 {
+    let w = words.to_lowercase();
+    let has = |s: &str| w.contains(s);
+    if has("thunder") {
+        95
+    } else if has("snow") || has("flurr") || has("blizzard") {
+        if has("shower") {
+            85
+        } else {
+            73
+        }
+    } else if has("freezing") || has("sleet") || has("ice") {
+        66
+    } else if has("drizzle") {
+        53
+    } else if has("shower") {
+        80
+    } else if has("rain") {
+        if has("heavy") {
+            65
+        } else if has("light") || has("chance") || has("slight") {
+            61
+        } else {
+            63
+        }
+    } else if has("fog") || has("haze") || has("smoke") {
+        45
+    } else if has("partly") || has("mostly sunny") || has("mostly clear") && !has("cloudy") {
+        if has("mostly sunny") || has("mostly clear") {
+            1
+        } else {
+            2
+        }
+    } else if has("cloudy") || has("overcast") {
+        3
+    } else if has("sunny") || has("clear") || has("fair") {
+        0
+    } else {
+        3
+    }
+}
+
+/// The National Weather Service (US only, no key): the backup for
+/// Open-Meteo. Its numbers come in °F and mph.
+fn nws_forecast(lat: f64, lon: f64, celsius: bool) -> Result<Lines, String> {
+    let pts = fetch_json(&format!("https://api.weather.gov/points/{lat:.4},{lon:.4}"))?;
+    let p = &pts["properties"];
+    let (Some(daily), Some(hourly)) = (p["forecast"].as_str(), p["forecastHourly"].as_str()) else {
+        return Err("Not a US location".into());
+    };
+    let temp = |f: f64| if celsius { (f - 32.0) * 5.0 / 9.0 } else { f };
+    // "10 mph" or "5 to 15 mph": the largest number.
+    let speed = |s: &str| {
+        let mph = s
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|n| n.parse::<f64>().ok())
+            .fold(None, |m: Option<f64>, n| Some(m.map_or(n, |m| m.max(n))));
+        round(mph.map(|v| if celsius { v * 1.609 } else { v }))
+    };
+    let mut out: Lines = Vec::new();
+
+    let hours = fetch_json(hourly)?;
+    let hp = hours["properties"]["periods"].as_array().cloned().unwrap_or_default();
+    if let Some(h) = hp.first() {
+        let t = h["temperature"].as_f64().map(temp);
+        out.push(vec![
+            "now".into(),
+            round(t),
+            round(t),
+            nws_code(h["shortForecast"].as_str().unwrap_or("")).to_string(),
+            speed(h["windSpeed"].as_str().unwrap_or("")),
+            round(h["relativeHumidity"]["value"].as_f64()),
+            if h["isDaytime"].as_bool() == Some(false) {
+                "0"
+            } else {
+                "1"
+            }
+            .into(),
+        ]);
+    }
+
+    // Twelve-hour periods: a day's high and words from its daytime
+    // period, its low from the night after.
+    let days = fetch_json(daily)?;
+    let periods = days["properties"]["periods"].as_array().cloned().unwrap_or_default();
+    let date = |v: &Value| {
+        v["startTime"]
+            .as_str()
+            .and_then(|s| s.get(..10))
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut dates: Vec<String> = Vec::new();
+    for per in &periods {
+        let d = date(per);
+        if !d.is_empty() && !dates.contains(&d) {
+            dates.push(d);
+        }
+    }
+    for (i, d) in dates.iter().take(3).enumerate() {
+        let on: Vec<&Value> = periods.iter().filter(|p| &date(p) == d).collect();
+        let day = on.iter().find(|p| p["isDaytime"].as_bool() == Some(true));
+        let night = on.iter().find(|p| p["isDaytime"].as_bool() == Some(false));
+        // Tonight only: today's high from the hours still to come.
+        let hi = day.and_then(|p| p["temperature"].as_f64()).or_else(|| {
+            hp.iter()
+                .filter(|h| &date(h) == d)
+                .filter_map(|h| h["temperature"].as_f64())
+                .fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t))))
+        });
+        let lo = night.and_then(|p| p["temperature"].as_f64());
+        let words = day.or(night).and_then(|p| p["shortForecast"].as_str()).unwrap_or("");
+        let pop = on
+            .iter()
+            .filter_map(|p| p["probabilityOfPrecipitation"]["value"].as_f64())
+            .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))));
+        let wind = day.or(night).and_then(|p| p["windSpeed"].as_str()).unwrap_or("");
+        out.push(vec![
+            "day".into(),
+            day_label(i, d),
+            nws_code(words).to_string(),
+            round(hi.map(temp)),
+            round(lo.map(temp)),
+            round(pop),
+            speed(wind),
+        ]);
+    }
+    if dates.is_empty() {
+        return Err("The NWS sent no forecast".into());
+    }
+    out.push(vec!["src".into(), "NWS".into()]);
+    Ok(out)
 }
 
 // ---------------------------------------------------------------- places
@@ -1128,5 +1340,14 @@ mod tests {
         assert_eq!(us_zip("33014-1234"), Some("33014".into()));
         assert_eq!(us_zip("3301"), None);
         assert_eq!(us_zip("Miami"), None);
+        assert_eq!(nws_code("Chance Showers And Thunderstorms"), 95);
+        assert_eq!(nws_code("Mostly Sunny"), 1);
+        assert_eq!(nws_code("Partly Cloudy"), 2);
+        assert_eq!(nws_code("Mostly Cloudy"), 3);
+        assert_eq!(nws_code("Light Rain"), 61);
+        assert_eq!(nws_code("Rain Showers Likely"), 80);
+        assert_eq!(nws_code("Snow"), 73);
+        assert_eq!(nws_code("Clear"), 0);
+        assert_eq!(nws_code("Patchy Fog"), 45);
     }
 }

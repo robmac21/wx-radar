@@ -117,7 +117,7 @@ wx-radar --locate
   contributors, from OpenStreetMap's own tile server, darkened by the app.
   With `map=carto` and a free `carto_key`, CARTO's Dark Matter instead
   (CARTO tiles without a key carry an "API key required" watermark).
-- Forecast and place search: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
+- Forecast and place search: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0); backup forecast for US places from the [National Weather Service](https://www.weather.gov/); US ZIP codes from [Zippopotam.us](https://zippopotam.us/).
 - GPS place names: OpenStreetMap Nominatim.
 
 ## Publishing to the CardputerZero AppStore
